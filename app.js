@@ -1,28 +1,41 @@
-/* Meteo dashboard pre Slovenský Grob.
+/* Meteo dashboard (Slovenský Grob a ďalšie miesta na výber).
    Písané v starom JavaScripte (ES5, XMLHttpRequest), aby fungovalo aj
    v starých Android prehliadačoch na čítačke a slabšom tablete. */
 (function () {
   'use strict';
 
-  var LAT = 48.2603, LON = 17.2786;
   var TZ = 'Europe/Bratislava';
 
-  var FORECAST_URL = 'https://api.open-meteo.com/v1/forecast' +
-    '?latitude=' + LAT + '&longitude=' + LON +
-    '&timezone=' + encodeURIComponent(TZ) +
-    '&past_days=1&forecast_days=7' +
-    '&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m' +
-    '&hourly=temperature_2m,pressure_msl,dew_point_2m' +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max';
-  var AIR_URL = 'https://air-quality-api.open-meteo.com/v1/air-quality' +
-    '?latitude=' + LAT + '&longitude=' + LON +
-    '&timezone=' + encodeURIComponent(TZ) +
-    '&current=european_aqi,pm2_5,pm10';
+  // miesta na výber (prvé je predvolené)
+  var PLACES = [
+    { id: 'grob', name: 'Slovenský Grob', lat: 48.2603, lon: 17.2786 },
+    { id: 'bratislava', name: 'Bratislava', lat: 48.1486, lon: 17.1077 },
+    { id: 'lednica', name: 'Lednica', lat: 49.1031, lon: 18.1856 },
+    { id: 'michalany', name: 'Šarišské Michaľany', lat: 49.0703, lon: 21.1361 }
+  ];
+  var place = PLACES[0];
+
+  function forecastURL(p) {
+    return 'https://api.open-meteo.com/v1/forecast' +
+      '?latitude=' + p.lat + '&longitude=' + p.lon +
+      '&timezone=' + encodeURIComponent(TZ) +
+      '&past_days=1&forecast_days=7' +
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m' +
+      '&hourly=temperature_2m,pressure_msl,dew_point_2m' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,wind_speed_10m_max,wind_gusts_10m_max';
+  }
+  function airURL(p) {
+    return 'https://air-quality-api.open-meteo.com/v1/air-quality' +
+      '?latitude=' + p.lat + '&longitude=' + p.lon +
+      '&timezone=' + encodeURIComponent(TZ) +
+      '&current=european_aqi,pm2_5,pm10';
+  }
 
   var RETRY_MIN = 2;          // pri chybe skúsiť znova o 2 minúty
   var CACHE_KEY = 'meteo-cache-v1';
   var MODE_KEY = 'meteo-mode';
   var ROT_KEY = 'meteo-rotate';
+  var PLACE_KEY = 'meteo-place';
   var rotation = 0;
 
   var DAYS_SHORT = ['Ne', 'Po', 'Ut', 'St', 'Št', 'Pi', 'So'];
@@ -87,6 +100,58 @@
     try { localStorage.setItem(ROT_KEY, '' + rotation); } catch (e) {}
     applyLayout();
     render();
+  }
+
+  /* ---------------- Výber miesta ---------------- */
+
+  function findPlace(id) {
+    for (var i = 0; i < PLACES.length; i++) if (PLACES[i].id === id) return PLACES[i];
+    return null;
+  }
+  function getPlace() {
+    var q = /[?&]miesto=([a-z]+)/.exec(location.search);
+    if (q && findPlace(q[1])) return findPlace(q[1]);
+    try { var p = findPlace(localStorage.getItem(PLACE_KEY)); if (p) return p; } catch (e) {}
+    return PLACES[0];
+  }
+  function setPlace(p, save) {
+    place = p;
+    document.title = 'Meteo ' + p.name;
+    var sel = $('place');
+    for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === p.id) sel.selectedIndex = i;
+    if (save) { try { localStorage.setItem(PLACE_KEY, p.id); } catch (e) {} }
+  }
+  // vymaže údaje predchádzajúceho miesta, kým sa nenačítajú nové
+  function clearView() {
+    var ids = ['temp', 'wind', 'pressure', 'humidity', 'rain', 'sunrise', 'sunset', 'aqi'];
+    var subs = ['feels', 'wind-sub', 'p-trend', 'dew', 'rain-sub', 'daylen', 'aqi-sub', 'wind-arrow', 'p-arrow'];
+    var i;
+    for (i = 0; i < ids.length; i++) setText(ids[i], '--');
+    for (i = 0; i < subs.length; i++) setText(subs[i], '\u00a0');
+    setText('desc', 'Načítavam…');
+    $('hero-icon').innerHTML = '';
+    $('chart-temp').innerHTML = '';
+    $('chart-pressure').innerHTML = '';
+    $('days').innerHTML = '';
+  }
+  function initPlaces() {
+    var sel = $('place'), i, o;
+    for (i = 0; i < PLACES.length; i++) {
+      o = document.createElement('option');
+      o.value = PLACES[i].id;
+      o.textContent = PLACES[i].name;
+      sel.appendChild(o);
+    }
+    sel.onchange = function () {
+      var p = findPlace(sel.value);
+      if (!p || p === place) return;
+      setPlace(p, true);
+      state.forecast = null; state.air = null; state.fetchedAt = null; state.error = null;
+      clearView();
+      loadCache();
+      render();
+      load();
+    };
   }
 
   function isEink() { return document.body.className === 'eink'; }
@@ -165,12 +230,13 @@
 
   function load() {
     var pending = 2, fErr = null;
-    var f = null, a = null;
+    var f = null, a = null, p = place;
     setText('status', 'Načítavam údaje…');
-    getJSON(FORECAST_URL, function (err, data) { fErr = err; f = data; if (--pending === 0) loaded(); });
-    getJSON(AIR_URL, function (err, data) { a = err ? null : data; if (--pending === 0) loaded(); });
+    getJSON(forecastURL(p), function (err, data) { fErr = err; f = data; if (--pending === 0) loaded(); });
+    getJSON(airURL(p), function (err, data) { a = err ? null : data; if (--pending === 0) loaded(); });
 
     function loaded() {
+      if (p !== place) return;   // medzitým sa prepol výber miesta
       var now = new Date();
       if (fErr || !f || !f.current) {
         state.error = 'Nepodarilo sa načítať údaje';
@@ -183,16 +249,19 @@
       if (a && a.current) state.air = a;
       state.fetchedAt = now;
       try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ f: f, a: state.air, t: now.getTime() }));
+        localStorage.setItem(cacheKey(), JSON.stringify({ f: f, a: state.air, t: now.getTime() }));
       } catch (e) {}
       schedule(nextRefresh(now));
       render();
     }
   }
 
+  // Slovenský Grob si necháva pôvodný kľúč, aby sa nestratila uložená cache
+  function cacheKey() { return place.id === 'grob' ? CACHE_KEY : CACHE_KEY + '-' + place.id; }
+
   function loadCache() {
     try {
-      var c = JSON.parse(localStorage.getItem(CACHE_KEY));
+      var c = JSON.parse(localStorage.getItem(cacheKey()));
       if (c && c.f) { state.forecast = c.f; state.air = c.a; state.fetchedAt = new Date(c.t); }
     } catch (e) {}
   }
@@ -528,6 +597,8 @@
 
     // service worker: potrebný na inštaláciu ako aplikácia (staré prehliadače ho nemajú)
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js'); } catch (e) {}
+    initPlaces();
+    setPlace(getPlace(), false);
     loadCache();
     setMode(getMode(), false);
     load();

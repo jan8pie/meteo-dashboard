@@ -77,6 +77,14 @@ body.eink .day + .day { border-left: 1px solid #000; }
 .place { -webkit-flex: 1 1 auto; flex: 1 1 auto; min-width: 0; }
 .place-date { font-size: 1.5em; }
 .place-name { font-size: 1em; }
+/* výber miesta: vyzerá ako text s malou šípkou */
+select.place-name {
+  font: inherit; font-size: 1em; color: inherit; background: transparent;
+  border: 0; border-bottom: 1px dashed currentColor; border-radius: 0;
+  padding: 0.1em 0.2em 0.1em 0; margin: 0; max-width: 100%; cursor: pointer;
+}
+select.place-name option { color: #000; background: #fff; }
+body.eink select.place-name { border-bottom: 2px solid #000; font-weight: bold; }
 .controls { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; font-size: 0.8em; }
 .controls > * { margin-left: 0.5em; }
 .switch { display: -webkit-flex; display: flex; border-radius: 0.6em; overflow: hidden; }
